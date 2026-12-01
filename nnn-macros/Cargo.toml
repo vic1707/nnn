@@ -23,5 +23,5 @@ regex_validation = ["dep:regex"]
 [dependencies]
 proc-macro2 = "=1.0.107"
 quote = "=1.0.47"
-regex = { version = "=1.13.1", optional = true }
+regex = { version = "=1.13.2", optional = true }
 syn = { version = "=3.0.10", features = ["full"] }
