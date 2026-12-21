@@ -21,3 +21,11 @@ fn invalid_not_empty_str(#[case] input: &str) {
         Err(NonEmptyStrError::NotEmpty)
     ));
 }
+
+#[test]
+fn not_empty_error_message() {
+    assert_eq!(
+        NonEmptyStrError::NotEmpty.to_string(),
+        "[NonEmptyStr] Value should not be empty."
+    );
+}

@@ -310,7 +310,7 @@ impl Validator {
         match *self {
             // Containers
             Self::NotEmpty => {
-                let msg = format!("[{type_name}] Value should not empty.");
+                let msg = format!("[{type_name}] Value should not be empty.");
                 parse_quote! { Self::NotEmpty => write!(fmt, #msg), }
             },
             Self::Each(ref steps) => {
