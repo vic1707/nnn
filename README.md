@@ -288,6 +288,14 @@ Write `=> "message"` after any validator to replace its default message. The mes
 ))]
 ```
 
+A `custom` validator whose error holds a field can show it with `{0}`:
+
+```rs
+#[nnn(validators(
+    custom(with = |s: &String| s.parse::<u8>(), error = NotAByte(core::num::ParseIntError)) => "not a byte: {0}",
+))]
+```
+
 A message belongs to the error variant. Validators returning the same variant (two `not_empty`, or two `custom` with the same `error`) share it, so giving them different messages is an error.
 
 ---

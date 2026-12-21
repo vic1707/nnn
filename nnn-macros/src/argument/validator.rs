@@ -203,7 +203,23 @@ impl Validator {
         self.messages()
             .into_iter()
             .map(|(variant, message)| {
-                parse_quote! { Self::#variant { .. } => fmt.write_str(#message), }
+                let text = message.value();
+                if !text.contains(FIELD) {
+                    return parse_quote! { Self::#variant { .. } => fmt.write_str(#message), };
+                }
+                let mut parts = text.split(FIELD);
+                let first = parts.next().unwrap_or_default();
+                let rest = parts.collect::<Vec<_>>();
+                parse_quote! {
+                    Self::#variant(ref field, ..) => {
+                        fmt.write_str(#first)?;
+                        #(
+                            ::core::fmt::Display::fmt(field, fmt)?;
+                            fmt.write_str(#rest)?;
+                        )*
+                        Ok(())
+                    },
+                }
             })
             .collect()
     }
@@ -587,9 +603,16 @@ impl Parse for Validator {
 
         let validator = if input.peek(syn::Token![=>]) {
             input.parse::<syn::Token![=>]>()?;
+            let message = input.parse::<syn::LitStr>()?;
+            if message.value().contains(FIELD) && !has_field(&validator) {
+                return Err(syn::Error::new_spanned(
+                    message,
+                    "`{0}` shows the error's field: only a `custom` validator whose error holds one, such as `error = Bad(String)`, has it.",
+                ));
+            }
             Self::Messaged {
                 validator: Box::new(validator),
-                message: input.parse()?,
+                message,
             }
         } else {
             validator
@@ -601,4 +624,21 @@ impl Parse for Validator {
 
         Ok(validator)
     }
+}
+
+/// Where a message shows its error variant's field.
+const FIELD: &str = "{0}";
+
+/// Whether `validator` returns an error variant with a field to show.
+fn has_field(validator: &Validator) -> bool {
+    matches!(
+        *validator,
+        Validator::Custom {
+            error: syn::Variant {
+                fields: syn::Fields::Unnamed(_),
+                ..
+            },
+            ..
+        }
+    )
 }

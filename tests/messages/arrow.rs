@@ -64,6 +64,28 @@ fn custom_error_with_a_field() {
     );
 }
 
+#[nnn(validators(
+    custom(with = |s: &String| s.parse::<u8>(), error = Parse(core::num::ParseIntError)) => "{0}, in {0}",
+))]
+struct Field(String);
+
+#[nnn(validators(
+    custom(with = |s: &String| s.parse::<u8>(), error = Parse(core::num::ParseIntError)) => "{0}",
+))]
+struct OnlyField(String);
+
+#[test]
+fn messages_show_the_field() {
+    assert_eq!(
+        error::<Field>("x".to_owned()),
+        "invalid digit found in string, in invalid digit found in string"
+    );
+    assert_eq!(
+        error::<OnlyField>("x".to_owned()),
+        "invalid digit found in string"
+    );
+}
+
 #[nnn(validators(each(not_empty => "no empty item")))]
 struct Inner(Vec<String>);
 

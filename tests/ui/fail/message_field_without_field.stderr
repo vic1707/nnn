@@ -1,0 +1,5 @@
+error: `{0}` shows the error's field: only a `custom` validator whose error holds one, such as `error = Bad(String)`, has it.
+ --> tests/ui/fail/message_field_without_field.rs:3:31
+  |
+3 | #[nnn(validators(not_empty => "empty: {0}"))]
+  |                               ^^^^^^^^^^^^
