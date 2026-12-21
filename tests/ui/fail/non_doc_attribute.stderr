@@ -1,0 +1,5 @@
+error: Attributes other than doc comments are not supported; pass additional parameters via `nnn` instead.
+ --> tests/ui/fail/non_doc_attribute.rs:5:1
+  |
+5 | #[allow(dead_code)]
+  | ^^^^^^^^^^^^^^^^^^^

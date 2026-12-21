@@ -38,6 +38,12 @@ fn expand(
             .parse(nnn_args)?,
     );
 
+    let docs = input
+        .attrs
+        .iter()
+        .filter(|attr| is_doc(attr))
+        .cloned()
+        .collect::<alloc::vec::Vec<_>>();
     let (type_name, inner_type, generics) = split_derive_input(input.clone())?;
     let ctx = Context::try_from((input, args))?;
     let (impl_generics, ty_generics, where_clause) =
@@ -101,6 +107,7 @@ fn expand(
         mod #mod_name {
             use super::*;
 
+            #(#docs)*
             #(#macro_attrs)*
             pub struct #type_name #generics (#inner_type) #where_clause;
 
@@ -163,13 +170,19 @@ fn expand(
     })
 }
 
+/// Doc comments (`///` and `#[doc = ...]`) are the only attributes allowed on
+/// the type itself.
+pub(crate) fn is_doc(attr: &syn::Attribute) -> bool {
+    attr.path().is_ident("doc")
+}
+
 fn split_derive_input(
     input: syn::DeriveInput,
 ) -> Result<(syn::Ident, syn::Type, syn::Generics), syn::Error> {
-    if let Some(attr) = input.attrs.first() {
+    if let Some(attr) = input.attrs.iter().find(|attr| !is_doc(attr)) {
         return Err(syn::Error::new_spanned(
             attr,
-            "Attributes are not supported; pass additional parameters via `nnn` instead.",
+            "Attributes other than doc comments are not supported; pass additional parameters via `nnn` instead.",
         ));
     }
 

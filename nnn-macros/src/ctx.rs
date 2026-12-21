@@ -27,10 +27,11 @@ impl TryFrom<(syn::DeriveInput, Arguments)> for Context {
     fn try_from(
         (input, arguments): (syn::DeriveInput, Arguments),
     ) -> Result<Self, Self::Error> {
-        if let Some(attr) = input.attrs.first() {
+        if let Some(attr) = input.attrs.iter().find(|attr| !crate::is_doc(attr))
+        {
             return Err(syn::Error::new_spanned(
                 attr,
-                "Attributes are not supported; pass additional parameters via `nnn` instead.",
+                "Attributes other than doc comments are not supported; pass additional parameters via `nnn` instead.",
             ));
         }
 

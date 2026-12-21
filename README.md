@@ -65,7 +65,7 @@ struct Dummy(f64);
 
 is invalid.
 
-Note that `derive` and other attributes must be passed via `nnn` to make it clear that `nnn` manages them.
+Note that `derive` and other attributes must be passed via `nnn` to make it clear that `nnn` manages them. Doc comments (`///`) are the exception: write them on the type as usual.
 
 ##### Arguments
 
