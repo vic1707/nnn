@@ -167,6 +167,19 @@ struct A(i8);
 
 will implement `TryFrom<i8>` for the new-type.
 
+A target can name a function that parses it into the inner type, `Type = function`. The parsed value is then sanitized and validated:
+
+```rs
+fn hex_byte(text: String) -> Result<u8, core::num::ParseIntError> {
+    u8::from_str_radix(&text, 16)
+}
+
+#[nnn(nnn_derive(TryFrom<String = hex_byte, &str = parse::from_bits>))]
+struct Byte(u8);
+```
+
+The function must return `Result<Inner, E>` with `E: Display`. Its error is kept as text in an error variant named after the function in `PascalCase`: `ByteError::HexByte(String)`, which displays the text as is. Two targets naming the same function share its variant. Only a path is accepted, not a closure: its body would read the closing `>` as "greater than".
+
 3. **`FromStr`**
 
 Generates an implementation using the inner `FromStr` implementation and passing parsed value through sanitization and validation.

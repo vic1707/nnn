@@ -1,0 +1,5 @@
+error: Expected the path of the parsing function: closures and blocks would end at the closing `>`.
+ --> tests/ui/fail/try_from_closure.rs:3:35
+  |
+3 | #[nnn(nnn_derive(TryFrom<String = |s: String| s.parse::<u8>()>))]
+  |                                   ^

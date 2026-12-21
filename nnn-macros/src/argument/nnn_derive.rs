@@ -1,6 +1,11 @@
 /* Built-in imports */
 extern crate alloc;
-use alloc::vec;
+use alloc::{
+    collections::BTreeSet,
+    string::{String, ToString as _},
+    vec,
+    vec::Vec,
+};
 /* Crate imports */
 use crate::{codegen, utils::syn_ext::SynPathExt as _};
 /* Dependencies */
@@ -16,7 +21,7 @@ use syn::{
 pub(crate) enum NNNDerive {
     Into(Option<syn::AngleBracketedGenericArguments>),
     From(Option<syn::AngleBracketedGenericArguments>),
-    TryFrom(Option<syn::AngleBracketedGenericArguments>),
+    TryFrom(Option<Vec<TryFromTarget>>),
     Borrow(Option<syn::AngleBracketedGenericArguments>),
     FromStr,
     IntoIterator,
@@ -46,8 +51,91 @@ impl NNNDerive {
     }
 }
 
+/// A `TryFrom` target: a type, and the function that parses it into the
+/// inner type when it is written `Type = function`.
+pub(crate) struct TryFromTarget {
+    ty: syn::Type,
+    /// The function, and the error variant its errors go to.
+    parser: Option<(syn::Path, syn::Ident)>,
+}
+
+impl Parse for TryFromTarget {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let ty = input.parse::<syn::Type>()?;
+        let parser = if input.peek(syn::Token![=]) {
+            input.parse::<syn::Token![=]>()?;
+            let parser = input.parse::<syn::Path>().map_err(|err| {
+                syn::Error::new(
+                    err.span(),
+                    "Expected the path of the parsing function: closures and blocks would end at the closing `>`.",
+                )
+            })?;
+            let variant = parser_variant(&parser)?;
+            Some((parser, variant))
+        } else {
+            None
+        };
+        Ok(Self { ty, parser })
+    }
+}
+
+/// `TryFrom`'s targets, `<A, B = parse_b>`, or none without `<>`. The
+/// `=` rules out `syn`'s generic arguments parser.
+fn parse_try_from_targets(
+    input: ParseStream,
+) -> syn::Result<Option<Vec<TryFromTarget>>> {
+    if !input.peek(syn::Token![<]) {
+        return Ok(None);
+    }
+    let open = input.parse::<syn::Token![<]>()?;
+    let mut targets = Vec::new();
+    while !input.peek(syn::Token![>]) {
+        targets.push(input.parse::<TryFromTarget>()?);
+        if input.parse::<Option<syn::Token![,]>>()?.is_none() {
+            break;
+        }
+    }
+    let close = input.parse::<syn::Token![>]>()?;
+    if targets.is_empty() {
+        return Err(syn::Error::new_spanned(
+            quote::quote! { #open #close },
+            "Please provide generics arguments, or omit the '<>' for the default derive.",
+        ));
+    }
+    Ok(Some(targets))
+}
+
+/// The error variant a parsing function's errors go to: its name in
+/// `PascalCase`, as validators name theirs.
+fn parser_variant(parser: &syn::Path) -> syn::Result<syn::Ident> {
+    let ident = &parser.trait_segment()?.ident;
+    let text = ident.to_string();
+    let name = text
+        .trim_start_matches("r#")
+        .split('_')
+        .map(|word| {
+            let mut chars = word.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
+        })
+        .collect::<String>();
+    if !name.starts_with(char::is_alphabetic) {
+        return Err(syn::Error::new_spanned(
+            ident,
+            "Cannot name an error variant after this function: start its name with a letter.",
+        ));
+    }
+    Ok(format_ident!("{name}", span = ident.span()))
+}
+
 impl Parse for NNNDerive {
     fn parse(input: ParseStream) -> syn::Result<Self> {
+        let name = syn::Path::parse_mod_style(&input.fork())?.item_name()?;
+        if name == "TryFrom" {
+            syn::Path::parse_mod_style(input)?;
+            return Ok(Self::TryFrom(parse_try_from_targets(input)?));
+        }
         let trait_path = syn::Path::parse(input)?;
         match trait_path.item_name()?.as_str() {
             "Into" => {
@@ -57,10 +145,6 @@ impl Parse for NNNDerive {
             "From" => {
                 let targets = extract_generics_targets(&trait_path)?;
                 Ok(Self::From(targets))
-            },
-            "TryFrom" => {
-                let targets = extract_generics_targets(&trait_path)?;
-                Ok(Self::TryFrom(targets))
             },
             "Borrow" => {
                 let targets = extract_generics_targets(&trait_path)?;
@@ -170,28 +254,59 @@ impl codegen::Gen for NNNDerive {
                     .collect()
             },
             Self::TryFrom(ref targets) => {
-                targets
-                    .clone()
-                    .unwrap_or(self.default_target(ctx))
-                    .args
-                    .into_iter()
-                    // use `_` as if it were `<inner_type>`
-                    .map(|arg| {
-                        if let syn::GenericArgument::Type(syn::Type::Infer(_)) = arg {
-                            self.default_target(ctx).args[0].clone()
-                        } else{ arg }
-                    })
-                    .map(|target| {
-                        codegen::Implementation::ItemImpl(parse_quote! {
-                            impl #impl_generics ::core::convert::TryFrom<#target> for #type_name #ty_generics #where_clause {
+                let inner: syn::Type =
+                    parse_quote! { <Self as nnn::NNNewType>::Inner };
+                let mut variants = BTreeSet::new();
+                let mut impls = Vec::new();
+                for target in targets
+                    .iter()
+                    .flatten()
+                    .map(Some)
+                    .chain(targets.is_none().then_some(None))
+                {
+                    let ty = match target {
+                        Some(&TryFromTarget {
+                            ty: syn::Type::Infer(_),
+                            ..
+                        })
+                        | None => &inner,
+                        Some(target) => &target.ty,
+                    };
+                    let Some(parsed) =
+                        target.and_then(|target| target.parser.as_ref())
+                    else {
+                        impls.push(codegen::Implementation::ItemImpl(parse_quote! {
+                            impl #impl_generics ::core::convert::TryFrom<#ty> for #type_name #ty_generics #where_clause {
                                 type Error = <Self as nnn::NNNewType>::Error;
-                                fn try_from(value: #target) -> Result<Self, Self::Error> {
+                                fn try_from(value: #ty) -> Result<Self, Self::Error> {
                                     <Self as nnn::NNNewType>::try_new(value.into())
                                 }
                             }
-                        })
-                    })
-                    .collect()
+                        }));
+                        continue;
+                    };
+                    let (ref parser, ref variant) = *parsed;
+                    impls.push(codegen::Implementation::ItemImpl(parse_quote! {
+                        impl #impl_generics ::core::convert::TryFrom<#ty> for #type_name #ty_generics #where_clause {
+                            type Error = <Self as nnn::NNNewType>::Error;
+                            fn try_from(value: #ty) -> Result<Self, Self::Error> {
+                                let inner = #parser(value).map_err(|err| {
+                                    <Self as nnn::NNNewType>::Error::#variant(err.to_string())
+                                })?;
+                                <Self as nnn::NNNewType>::try_new(inner)
+                            }
+                        }
+                    }));
+                    if variants.insert(variant.clone()) {
+                        impls.push(codegen::Implementation::ErrorVariant(
+                            parse_quote! { #variant(String) },
+                        ));
+                        impls.push(codegen::Implementation::ErrorDisplayArm(vec![parse_quote! {
+                            Self::#variant(ref message) => fmt.write_str(message),
+                        }]));
+                    }
+                }
+                impls
             },
             Self::FromStr => {
                 let parse_err_name = format_ident!("{type_name}ParseError");

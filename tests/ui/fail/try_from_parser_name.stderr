@@ -1,0 +1,5 @@
+error: Cannot name an error variant after this function: start its name with a letter.
+ --> tests/ui/fail/try_from_parser_name.rs:7:35
+  |
+7 | #[nnn(nnn_derive(TryFrom<String = _2>))]
+  |                                   ^^
