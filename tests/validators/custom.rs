@@ -149,3 +149,14 @@ fn validated_boolean_custom_fn_path_invalid(#[case] input: [u8; 6]) {
         Err(MacAddressFnPathError::NotLocallyAdministered)
     ));
 }
+
+#[test]
+fn custom_error_with_a_field_displays_it() {
+    let error = ValidatedFnPathFloatString::try_new("x".to_owned())
+        .err()
+        .unwrap();
+    assert_eq!(
+        error.to_string(),
+        "[ValidatedFnPathFloatString] invalid float literal"
+    );
+}

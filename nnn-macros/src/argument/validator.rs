@@ -444,8 +444,7 @@ impl Validator {
                     let msg = format!("[{type_name}] {error_name} violated.");
                     parse_quote! { Self::#error_name => write!(fmt, #msg), }
                 } else {
-                    let msg =
-                        format!("[{type_name}] Value should be exactly {{}}.");
+                    let msg = format!("[{type_name}] {{}}");
                     parse_quote! { Self::#error_name(ref inner_err) => write!(fmt, #msg, inner_err), }
                 }
             },
