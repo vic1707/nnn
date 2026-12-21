@@ -1,20 +1,24 @@
 /* Built-in imports */
 extern crate alloc;
-use alloc::format;
+use alloc::{boxed::Box, format, string::ToString as _};
 use core::iter;
 /* Crate imports */
 use super::Validator;
 use crate::{codegen, utils::syn_ext::SynPathExt as _};
 /* Dependencies */
+use quote::ToTokens as _;
 use syn::{
     parse::{Parse, ParseStream},
     parse_quote,
+    spanned::Spanned as _,
 };
 
 pub(crate) enum Derive {
     Eq(syn::Path),
     Ord(syn::Path),
-    Deserialize(syn::Path),
+    /// The derive's path without generics, and the type to deserialize
+    /// from instead of the inner type: `Deserialize<String>`.
+    Deserialize(syn::Path, Option<Box<syn::Type>>),
     /// A derive that will be passed down transparently.
     Transparent(syn::Path),
 }
@@ -26,7 +30,10 @@ impl Parse for Derive {
             // Special cases
             "Eq" => Ok(Self::Eq(trait_path)),
             "Ord" => Ok(Self::Ord(trait_path)),
-            "Deserialize" => Ok(Self::Deserialize(trait_path)),
+            "Deserialize" => {
+                let (path, source) = split_source(trait_path)?;
+                Ok(Self::Deserialize(path, source))
+            },
             // Forbidden derives
             derive_more @ ("Add" | "AddAssign" | "Constructor" | "Div"
             | "DivAssign" | "From" | "FromStr" | "Mul"
@@ -96,15 +103,88 @@ impl codegen::Gen for Derive {
                     )
                 }
             },
-            Self::Deserialize(ref path) => {
+            Self::Deserialize(ref path, None) => {
                 codegen::Implementation::Attribute(parse_quote! {
                     #[derive(#path)]
                     #[serde(try_from = "<Self as nnn::NNNewType>::Inner")]
                 })
             },
-            Self::Transparent(ref path) => codegen::Implementation::Attribute(
-                parse_quote! { #[derive(#path)] },
-            ),
+            Self::Deserialize(ref path, Some(ref source)) => {
+                let source = source_literal(source);
+                codegen::Implementation::Attribute(parse_quote! {
+                    #[derive(#path)]
+                    #[serde(try_from = #source)]
+                })
+            },
+            Self::Transparent(ref path) => {
+                let source =
+                    ctx.args().derives.iter().find_map(
+                        |derive| match *derive {
+                            Self::Deserialize(_, Some(ref source)) => {
+                                Some(source)
+                            },
+                            _ => None,
+                        },
+                    );
+                match source {
+                    // The schema describes what is deserialized. The helper
+                    // attribute follows the derive that introduces it.
+                    Some(source)
+                        if path
+                            .item_name()
+                            .is_ok_and(|name| name == "JsonSchema") =>
+                    {
+                        let source = source_literal(source);
+                        codegen::Implementation::Attribute(parse_quote! {
+                            #[derive(#path)]
+                            #[schemars(with = #source)]
+                        })
+                    },
+                    _ => codegen::Implementation::Attribute(
+                        parse_quote! { #[derive(#path)] },
+                    ),
+                }
+            },
         })
     }
+}
+
+/// `source` as the string serde and schemars attributes take.
+fn source_literal(source: &syn::Type) -> syn::LitStr {
+    syn::LitStr::new(&source.to_token_stream().to_string(), source.span())
+}
+
+/// `Deserialize<Source>` as the derive's path, and `Source`.
+fn split_source(
+    mut path: syn::Path,
+) -> syn::Result<(syn::Path, Option<Box<syn::Type>>)> {
+    let Some(segment) = path.segments.last_mut() else {
+        return Ok((path, None));
+    };
+    let arguments =
+        core::mem::replace(&mut segment.arguments, syn::PathArguments::None);
+    let source = match arguments {
+        syn::PathArguments::None => None,
+        syn::PathArguments::AngleBracketed(ref args) => match args.args.first()
+        {
+            Some(syn::GenericArgument::Type(source))
+                if args.args.len() == 1 =>
+            {
+                Some(Box::new(source.clone()))
+            },
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    args,
+                    "`Deserialize` takes one type to deserialize from, such as `Deserialize<String>`.",
+                ));
+            },
+        },
+        syn::PathArguments::Parenthesized(ref args) => {
+            return Err(syn::Error::new_spanned(
+                args,
+                "`Deserialize` takes one type to deserialize from, such as `Deserialize<String>`.",
+            ));
+        },
+    };
+    Ok((path, source))
 }

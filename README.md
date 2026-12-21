@@ -133,6 +133,16 @@ Automatically implemented except when the `finite` or `not_nan` validator is pro
 
 Passed transparently, with `nnn` injecting `#[serde(try_from = "<inner>")]` to ensure validation and sanitization during deserialization.
 
+`Deserialize<Source>` deserializes a `Source` instead, with `#[serde(try_from = "Source")]`. The newtype must implement `TryFrom<Source>`, such as with `nnn_derive(TryFrom<Source = function>)`. When `JsonSchema` is derived too, `nnn` also injects `#[schemars(with = "Source")]`, so the schema describes what is deserialized:
+
+```rs
+#[nnn(
+    derive(Deserialize<String>, JsonSchema),
+    nnn_derive(TryFrom<String = hex_byte>),
+)]
+struct Byte(u8);
+```
+
 **Note:** Some derives are disallowed as they bypass validation. For these cases, `nnn` provides a custom `nnn_derive` to replace standard derives while ensuring validation and sanitization are preserved.
 
 ##### Custom derives

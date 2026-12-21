@@ -1,0 +1,5 @@
+error: `Deserialize` takes one type to deserialize from, such as `Deserialize<String>`.
+ --> tests/ui/fail/deserialize_two_sources.rs:3:32
+  |
+3 | #[nnn(derive(serde::Deserialize<String, u8>))]
+  |                                ^^^^^^^^^^^^
