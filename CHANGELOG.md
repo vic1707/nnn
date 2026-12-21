@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## [v1.3.0] - 2026-12-21
+
+- **Chores:** Update deps
+- **Feat:** custom error messages with `<validator> => "message"` ([6a280400](https://github.com/vic1707/nnn/commit/6a280400))
+- **Feat:** `manual_error_display` to write the error's `Display` yourself ([6a280400](https://github.com/vic1707/nnn/commit/6a280400))
+- **Feat:** allow doc comments on the newtype ([0bea7d41](https://github.com/vic1707/nnn/commit/0bea7d41))
+- **Fix:** `custom` error with a field displays it instead of "Value should be exactly" ([0a4fb1a0](https://github.com/vic1707/nnn/commit/0a4fb1a0))
+- **Fix:** `not_empty` error message typo ([5d18ec46](https://github.com/vic1707/nnn/commit/5d18ec46))
+
 ## [v1.2.8] - 2026-11-16
 
 - **Feat:** add `one_of` validator ([a3d508ea](https://github.com/vic1707/nnn/commit/a3d508ea))
