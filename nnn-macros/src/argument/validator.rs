@@ -1,6 +1,6 @@
 /* Built-in imports */
 extern crate alloc;
-use alloc::{format, string::ToString as _, vec, vec::Vec};
+use alloc::{boxed::Box, format, string::ToString as _, vec, vec::Vec};
 /* Crate imports */
 use crate::{
     codegen,
@@ -53,6 +53,11 @@ pub(crate) enum Validator {
         // if optional and defaults to `Predicate`.
         variant: syn::Ident,
     },
+    /// `<validator> => "message"`: its error displays the message as is.
+    Messaged {
+        validator: Box<Self>,
+        message: syn::LitStr,
+    },
 }
 
 impl codegen::Gen for Validator {
@@ -62,6 +67,7 @@ impl codegen::Gen for Validator {
     ) -> impl Iterator<Item = codegen::Implementation> {
         [
             codegen::Implementation::ErrorVariant(self.variant()),
+            codegen::Implementation::ErrorMessageArm(self.message_arms()),
             codegen::Implementation::ErrorDisplayArm(self.display_arm(ctx)),
             codegen::Implementation::ValidityCheck(self.check(ctx)),
         ]
@@ -72,7 +78,15 @@ impl codegen::Gen for Validator {
         &self,
         _: &crate::Context,
     ) -> impl Iterator<Item = codegen::TestFn> {
-        if let Self::Regex(ref regex) = *self {
+        let mut validator = self;
+        while let Self::Messaged {
+            validator: ref inner,
+            ..
+        } = *validator
+        {
+            validator = inner;
+        }
+        if let Self::Regex(ref regex) = *validator {
             let check: syn::Stmt = match *regex {
                 RegexInput::Path(ref path) => {
                     parse_quote! { ::regex::Regex::new(#path.as_str()).unwrap(); }
@@ -102,6 +116,9 @@ impl Validator {
         match *self {
             Self::Each(ref steps) => steps.iter().any(Self::excludes_float_nan),
             Self::Finite | Self::NotNAN => true,
+            Self::Messaged { ref validator, .. } => {
+                validator.excludes_float_nan()
+            },
             _ => false,
         }
     }
@@ -144,7 +161,51 @@ impl Validator {
             Self::Predicate { ref variant, .. } => {
                 parse_quote! { #variant }
             },
+            Self::Messaged { ref validator, .. } => validator.variant(),
         }
+    }
+
+    /// The error variant this validator itself returns: the first of
+    /// [`Self::variant`], which also lists those of nested validators.
+    fn own_variant(&self) -> syn::Ident {
+        self.variant()
+            .first()
+            .map_or_else(|| format_ident!("Unknown"), |v| v.ident.clone())
+    }
+
+    /// The `(variant, message)` pairs written with `=>`, nested ones included.
+    pub(crate) fn messages(&self) -> Vec<(syn::Ident, syn::LitStr)> {
+        #[expect(
+            clippy::wildcard_enum_match_arm,
+            reason = "Only two hold messages."
+        )]
+        match *self {
+            Self::Each(ref steps) => {
+                steps.iter().flat_map(Self::messages).collect()
+            },
+            Self::Messaged {
+                ref validator,
+                ref message,
+            } => {
+                let mut messages =
+                    vec![(validator.own_variant(), message.clone())];
+                messages.extend(validator.messages());
+                messages
+            },
+            _ => vec![],
+        }
+    }
+
+    /// Display arms for the messages written with `=>`. They come before the
+    /// default arms, so a message applies to its variant whichever validator
+    /// returns it.
+    fn message_arms(&self) -> Vec<syn::Arm> {
+        self.messages()
+            .into_iter()
+            .map(|(variant, message)| {
+                parse_quote! { Self::#variant { .. } => fmt.write_str(#message), }
+            })
+            .collect()
     }
 
     pub(crate) fn check(&self, _ctx: &crate::Context) -> syn::Block {
@@ -285,6 +346,7 @@ impl Validator {
                     }
                 }
             },
+            Self::Messaged { ref validator, .. } => validator.check(_ctx),
             Self::Predicate {
                 ref check,
                 ref variant,
@@ -452,6 +514,7 @@ impl Validator {
                 let msg = format!("[{type_name}] {variant} violated.");
                 parse_quote! { Self::#variant => write!(fmt, #msg), }
             },
+            Self::Messaged { ref validator, .. } => validator.display_arm(ctx),
         }
     }
 }
@@ -520,6 +583,16 @@ impl Parse for Validator {
                     "Unknown validator.",
                 ));
             },
+        };
+
+        let validator = if input.peek(syn::Token![=>]) {
+            input.parse::<syn::Token![=>]>()?;
+            Self::Messaged {
+                validator: Box::new(validator),
+                message: input.parse()?,
+            }
+        } else {
+            validator
         };
 
         if !input.peek(syn::Token![,]) && !input.is_empty() {

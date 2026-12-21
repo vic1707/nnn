@@ -1,0 +1,5 @@
+error: `manual_error_display` cannot depend on a `cfg`.
+ --> tests/ui/fail/manual_error_display_in_cfg.rs:3:17
+  |
+3 | #[nnn(cfg(test, manual_error_display), validators(not_empty))]
+  |                 ^^^^^^^^^^^^^^^^^^^^

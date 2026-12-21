@@ -41,6 +41,7 @@ pub(crate) struct Arguments {
     transparents: Vec<syn::Meta>,
     custom_test_harness: Option<syn::Meta>,
     error_attrs: Vec<syn::Meta>,
+    manual_error_display: Option<syn::Ident>,
 }
 
 impl Arguments {
@@ -93,6 +94,20 @@ impl Arguments {
     pub(crate) fn error_attrs(&self) -> &[syn::Meta] {
         &self.error_attrs
     }
+
+    /// The `manual_error_display` flag, if given.
+    pub(crate) const fn manual_error_display(&self) -> Option<&syn::Ident> {
+        self.manual_error_display.as_ref()
+    }
+
+    /// Every `(variant, message)` written with `=>`, in `cfg`s too.
+    pub(crate) fn messages(&self) -> Vec<(syn::Ident, syn::LitStr)> {
+        self.validators
+            .iter()
+            .flat_map(Validator::messages)
+            .chain(self.cfgs.iter().flat_map(|cfg| cfg.args().messages()))
+            .collect()
+    }
 }
 
 impl From<Punctuated<Argument, Comma>> for Arguments {
@@ -123,6 +138,9 @@ impl From<Punctuated<Argument, Comma>> for Arguments {
                 Argument::ErrorAttrs(metas) => {
                     args.error_attrs.extend(metas);
                 },
+                Argument::ManualErrorDisplay(ident) => {
+                    args.manual_error_display = Some(ident);
+                },
             }
         }
         args
@@ -142,6 +160,7 @@ pub(crate) enum Argument {
     Transparent(Punctuated<syn::Meta, Comma>),
     CustomTestHarness(syn::Meta),
     ErrorAttrs(Punctuated<syn::Meta, Comma>),
+    ManualErrorDisplay(syn::Ident),
 }
 
 impl Parse for Argument {
@@ -178,6 +197,7 @@ impl Parse for Argument {
             "error_attrs" => {
                 Self::ErrorAttrs(input.parse_parenthesized::<syn::Meta>()?)
             },
+            "manual_error_display" => Self::ManualErrorDisplay(ident),
             _ => {
                 return Err(syn::Error::new_spanned(
                     ident,

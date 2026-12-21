@@ -1,0 +1,5 @@
+error: `NotEmpty` already has the message "empty": validators returning the same error share its message.
+ --> tests/ui/fail/message_conflict.rs:3:58
+  |
+3 | #[nnn(validators(not_empty => "empty", each(not_empty => "also empty")))]
+  |                                                          ^^^^^^^^^^^^

@@ -1,0 +1,11 @@
+error: Messages are not used with `manual_error_display`.
+ --> tests/ui/fail/message_with_manual_error_display.rs:3:53
+  |
+3 | #[nnn(manual_error_display, validators(not_empty => "empty"))]
+  |                                                     ^^^^^^^
+
+error: Given here.
+ --> tests/ui/fail/message_with_manual_error_display.rs:3:7
+  |
+3 | #[nnn(manual_error_display, validators(not_empty => "empty"))]
+  |       ^^^^^^^^^^^^^^^^^^^^

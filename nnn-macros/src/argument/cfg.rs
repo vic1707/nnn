@@ -18,8 +18,20 @@ impl Parse for Cfg {
         let args = Arguments::from(
             content.parse_terminated(Argument::parse, syn::Token![,])?,
         );
+        if let Some(flag) = args.manual_error_display() {
+            return Err(syn::Error::new_spanned(
+                flag,
+                "`manual_error_display` cannot depend on a `cfg`.",
+            ));
+        }
 
         Ok(Self { condition, args })
+    }
+}
+
+impl Cfg {
+    pub(crate) const fn args(&self) -> &Arguments {
+        &self.args
     }
 }
 

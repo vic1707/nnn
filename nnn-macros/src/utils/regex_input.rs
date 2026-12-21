@@ -25,7 +25,10 @@ impl Parse for RegexInput {
             Self::Path(input.parse::<syn::Path>()?)
         };
 
-        if !input.peek(syn::Token![,]) && !input.is_empty() {
+        if !input.peek(syn::Token![,])
+            && !input.peek(syn::Token![=>])
+            && !input.is_empty()
+        {
             return Err(input.error("Unexpected token(s)."));
         }
 

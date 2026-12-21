@@ -45,6 +45,11 @@ mod derives {
 
 mod defaults;
 
+mod messages {
+    mod arrow;
+    mod manual_error_display;
+}
+
 #[rustfmt::skip] // wants to reorder modules
 mod sanitizers {
     // Containers

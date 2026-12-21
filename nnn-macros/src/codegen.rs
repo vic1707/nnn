@@ -32,6 +32,9 @@ pub(crate) enum Implementation {
     ErrorVariant(Punctuated<syn::Variant, Comma>),
     ValidityCheck(syn::Block),
     ErrorDisplayArm(Vec<syn::Arm>),
+    /// A display arm for a message written with `=>`, placed before the
+    /// [`Self::ErrorDisplayArm`]s.
+    ErrorMessageArm(Vec<syn::Arm>),
 
     SanitizationStep(syn::Block),
 
@@ -67,7 +70,8 @@ impl Implementation {
                     #block
                 }};
             },
-            Self::ErrorDisplayArm(ref mut arms) => {
+            Self::ErrorDisplayArm(ref mut arms)
+            | Self::ErrorMessageArm(ref mut arms) => {
                 arms.iter_mut()
                     .for_each(|arm| arm.attrs.push(cfg_attr.clone()));
             },
@@ -119,12 +123,17 @@ impl Implementation {
             Self::ValidityCheck(ref el) => Some(el),
             _ => None,
         });
+        // Message arms first, so they win over a shared variant's default.
         let err_display_arm = impls
             .iter()
             .filter_map(|item| match *item {
-                Self::ErrorDisplayArm(ref el) => Some(el),
+                Self::ErrorMessageArm(ref el) => Some(el),
                 _ => None,
             })
+            .chain(impls.iter().filter_map(|item| match *item {
+                Self::ErrorDisplayArm(ref el) => Some(el),
+                _ => None,
+            }))
             .flatten();
 
         let sanitization_steps = impls.iter().filter_map(|item| match *item {

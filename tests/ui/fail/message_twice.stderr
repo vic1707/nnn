@@ -1,0 +1,5 @@
+error: Unexpected token(s).
+ --> tests/ui/fail/message_twice.rs:3:35
+  |
+3 | #[nnn(validators(not_empty => "a" => "b"))]
+  |                                   ^

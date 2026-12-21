@@ -96,8 +96,23 @@ fn expand(
     }
     let dedup_err_variants = dedup_err_variants.into_values();
 
+    check_messages(ctx.args())?;
+
     let error_type = quote::format_ident!("{type_name}Error",);
     let mod_name = quote::format_ident!("__private_{type_name}",);
+    let display_impl = if ctx.args().manual_error_display().is_some() {
+        quote! {}
+    } else {
+        quote! {
+            impl ::core::fmt::Display for #error_type {
+                fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                    match *self {
+                        #(#err_display_arm)*
+                    }
+                }
+            }
+        }
+    };
     let error_attrs = ctx.args().error_attrs();
 
     Ok(quote! {
@@ -120,13 +135,7 @@ fn expand(
 
             impl ::core::error::Error for #error_type {}
 
-            impl ::core::fmt::Display for #error_type {
-                fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                    match *self {
-                        #(#err_display_arm)*
-                    }
-                }
-            }
+            #display_impl
 
             impl #impl_generics nnn::NNNewType for #type_name #ty_generics #where_clause {
                 type Inner = #inner_type;
@@ -168,6 +177,41 @@ fn expand(
         #[allow(clippy::pub_use, reason = "pub use can happen if struct is meant to be public.")]
         #original_visibility use #mod_name::*;
     })
+}
+
+/// Refuses messages `manual_error_display` would ignore, and two messages
+/// for one error variant, which validators may share.
+fn check_messages(args: &argument::Arguments) -> syn::Result<()> {
+    let messages = args.messages();
+    if let (Some(flag), Some((_, message))) =
+        (args.manual_error_display(), messages.first())
+    {
+        let mut error = syn::Error::new_spanned(
+            message,
+            "Messages are not used with `manual_error_display`.",
+        );
+        error.combine(syn::Error::new_spanned(flag, "Given here."));
+        return Err(error);
+    }
+    let mut seen = BTreeMap::<syn::Ident, syn::LitStr>::new();
+    for (variant, message) in messages {
+        match seen.get(&variant) {
+            Some(previous) if previous.value() != message.value() => {
+                return Err(syn::Error::new_spanned(
+                    message,
+                    alloc::format!(
+                        "`{variant}` already has the message {:?}: validators returning the same error share its message.",
+                        previous.value()
+                    ),
+                ));
+            },
+            Some(_) => {},
+            None => {
+                seen.insert(variant, message);
+            },
+        }
+    }
+    Ok(())
 }
 
 /// Doc comments (`///` and `#[doc = ...]`) are the only attributes allowed on

@@ -1,0 +1,5 @@
+error: expected string literal
+ --> tests/ui/fail/message_not_a_string.rs:3:31
+  |
+3 | #[nnn(validators(not_empty => 3))]
+  |                               ^

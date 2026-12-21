@@ -106,6 +106,21 @@ Below is a complete list of supported arguments for the `nnn` macro:
   //                  pub enum MyNameError { NotEmpty }
   ```
 
+- **`manual_error_display`**: Doesn't generate `Display` for the error type, so you write your own. The error type belongs to your crate, so you can implement it next to the newtype. It can't be used inside `cfg(...)`, nor together with [messages](#messages).
+
+  ```rs
+  #[nnn(manual_error_display, validators(not_empty))]
+  struct Name(String);
+
+  impl core::fmt::Display for NameError {
+      fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+          match *self {
+              Self::NotEmpty => fmt.write_str("a name cannot be empty"),
+          }
+      }
+  }
+  ```
+
 ##### Derive Handling
 
 While most derives are passed through transparently, there are exceptions:
@@ -247,7 +262,7 @@ The `validators` argument accepts the following options:
 
   - `exactly = ...`: Ensures the value is equal to the specified value.
   - `one_of = [...]`: Ensures the value is equal to one of the listed values. Accepts an array or anything with `.iter()`.
-  - `custom(with = ..., error = ...)`: Validates using a custom function, specifying an error variant. The expected return type depends on the error variant: if it has fields, the expression must return `Result<_, E>`; if it is a unit variant, the expression must return `bool`.
+  - `custom(with = ..., error = ...)`: Validates using a custom function, specifying an error variant. The expected return type depends on the error variant: if it has fields, the expression must return `Result<_, E>` and the error displays `E`; if it is a unit variant, the expression must return `bool`.
   - `predicate(with = ..., error_name = ...)`: Uses a predicate function with an optional custom error variant name (defaults to `Predicate`).
 
 ##### _Note:_ The `with =` argument to the `custom` and `predicate` validator/sanitizer can be of 3 forms:
@@ -259,6 +274,21 @@ The `validators` argument accepts the following options:
   - _For validators (Result-returning):_ `with = { f64::from_str(&value) }`
   - _For validators (bool-returning):_ `with = { value[0] & 0x0F == 0x02 }`
   - _For sanitizers:_ `with = { value = value.to_uppercase(); }`
+
+##### Messages
+
+Write `=> "message"` after any validator to replace its default message. The message is displayed as is, without the `[TypeName]` prefix.
+
+```rs
+#[nnn(validators(
+    not_empty => "a name cannot be empty",
+    max_length_or_eq = 64 => "a name has at most 64 characters",
+    predicate(with = |name: &String| name.is_ascii(), error_name = NotAscii) => "a name is ASCII",
+    each(not_empty => "no empty item"),
+))]
+```
+
+A message belongs to the error variant. Validators returning the same variant (two `not_empty`, or two `custom` with the same `error`) share it, so giving them different messages is an error.
 
 ---
 
