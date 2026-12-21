@@ -1,4 +1,11 @@
-#![allow(clippy::infallible_try_from)]
+#![allow(
+    unknown_lints,
+    reason = "`infallible_try_from` is newer than the MSRV."
+)]
+#![allow(
+    clippy::infallible_try_from,
+    reason = "Newtypes without validators have infallible conversions."
+)]
 /* Crate imports */
 use nnn::nnn;
 
