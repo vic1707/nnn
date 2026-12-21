@@ -9,7 +9,7 @@ use alloc::{
 /* Crate imports */
 use crate::{codegen, utils::syn_ext::SynPathExt as _};
 /* Dependencies */
-use quote::format_ident;
+use quote::{format_ident, quote};
 use syn::{
     parse::{Parse, ParseStream},
     parse_quote,
@@ -18,36 +18,27 @@ use syn::{
 /// Derives provided by the crate.
 /// Most of them are also available via crates like `derive_more`.
 /// Providing them so users aren't required to install other crates for trivial derives.
+/// Targets default to `_`, which stands for the inner type.
 pub(crate) enum NNNDerive {
-    Into(Option<syn::AngleBracketedGenericArguments>),
-    From(Option<syn::AngleBracketedGenericArguments>),
-    TryFrom(Option<Vec<TryFromTarget>>),
-    Borrow(Option<syn::AngleBracketedGenericArguments>),
+    Into(Vec<syn::Type>),
+    From(Vec<syn::Type>),
+    TryFrom(Vec<TryFromTarget>),
+    Borrow(Vec<syn::Type>),
     FromStr,
     IntoIterator,
-    AsRef(Option<syn::AngleBracketedGenericArguments>),
-    Deref(Option<syn::AngleBracketedGenericArguments>),
+    AsRef(Vec<syn::Type>),
+    Deref(Vec<syn::Type>),
 }
 
-impl NNNDerive {
-    fn default_target(
-        &self,
-        ctx: &crate::Context,
-    ) -> syn::AngleBracketedGenericArguments {
-        let type_name = ctx.type_name();
-        match *self {
-            Self::Into(_)
-            | Self::TryFrom(_)
-            | Self::Borrow(_)
-            | Self::AsRef(_)
-            | Self::Deref(_) => {
-                parse_quote! { <<Self as nnn::NNNewType>::Inner> }
-            },
-            Self::From(_) => {
-                parse_quote! { <<#type_name as nnn::NNNewType>::Inner> }
-            },
-            _ => unreachable!(),
-        }
+/// The target, with `_` replaced by the inner type.
+fn or_inner<'ty>(
+    target: &'ty syn::Type,
+    inner: &'ty syn::Type,
+) -> &'ty syn::Type {
+    if let syn::Type::Infer(_) = *target {
+        inner
+    } else {
+        target
     }
 }
 
@@ -79,32 +70,6 @@ impl Parse for TryFromTarget {
     }
 }
 
-/// `TryFrom`'s targets, `<A, B = parse_b>`, or none without `<>`. The
-/// `=` rules out `syn`'s generic arguments parser.
-fn parse_try_from_targets(
-    input: ParseStream,
-) -> syn::Result<Option<Vec<TryFromTarget>>> {
-    if !input.peek(syn::Token![<]) {
-        return Ok(None);
-    }
-    let open = input.parse::<syn::Token![<]>()?;
-    let mut targets = Vec::new();
-    while !input.peek(syn::Token![>]) {
-        targets.push(input.parse::<TryFromTarget>()?);
-        if input.parse::<Option<syn::Token![,]>>()?.is_none() {
-            break;
-        }
-    }
-    let close = input.parse::<syn::Token![>]>()?;
-    if targets.is_empty() {
-        return Err(syn::Error::new_spanned(
-            quote::quote! { #open #close },
-            "Please provide generics arguments, or omit the '<>' for the default derive.",
-        ));
-    }
-    Ok(Some(targets))
-}
-
 /// The error variant a parsing function's errors go to: its name in
 /// `PascalCase`, as validators name theirs.
 fn parser_variant(parser: &syn::Path) -> syn::Result<syn::Ident> {
@@ -131,41 +96,22 @@ fn parser_variant(parser: &syn::Path) -> syn::Result<syn::Ident> {
 
 impl Parse for NNNDerive {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let name = syn::Path::parse_mod_style(&input.fork())?.item_name()?;
-        if name == "TryFrom" {
-            syn::Path::parse_mod_style(input)?;
-            return Ok(Self::TryFrom(parse_try_from_targets(input)?));
-        }
-        let trait_path = syn::Path::parse(input)?;
+        let trait_path = syn::Path::parse_mod_style(input)?;
         match trait_path.item_name()?.as_str() {
-            "Into" => {
-                let targets = extract_generics_targets(&trait_path)?;
-                Ok(Self::Into(targets))
-            },
-            "From" => {
-                let targets = extract_generics_targets(&trait_path)?;
-                Ok(Self::From(targets))
-            },
-            "Borrow" => {
-                let targets = extract_generics_targets(&trait_path)?;
-                Ok(Self::Borrow(targets))
-            },
+            "Into" => Ok(Self::Into(parse_targets(input)?)),
+            "From" => Ok(Self::From(parse_targets(input)?)),
+            "TryFrom" => Ok(Self::TryFrom(parse_targets(input)?)),
+            "Borrow" => Ok(Self::Borrow(parse_targets(input)?)),
             "FromStr" => {
-                assert_no_generics_params(&trait_path)?;
+                assert_no_targets(input)?;
                 Ok(Self::FromStr)
             },
             "IntoIterator" => {
-                assert_no_generics_params(&trait_path)?;
+                assert_no_targets(input)?;
                 Ok(Self::IntoIterator)
             },
-            "AsRef" => {
-                let targets = extract_generics_targets(&trait_path)?;
-                Ok(Self::AsRef(targets))
-            },
-            "Deref" => {
-                let targets = extract_generics_targets(&trait_path)?;
-                Ok(Self::Deref(targets))
-            },
+            "AsRef" => Ok(Self::AsRef(parse_targets(input)?)),
+            "Deref" => Ok(Self::Deref(parse_targets(input)?)),
             _ => Err(syn::Error::new_spanned(
                 trait_path,
                 "Unknown `nnn_derive`.",
@@ -183,43 +129,29 @@ impl codegen::Gen for NNNDerive {
         let (impl_generics, ty_generics, where_clause) =
             ctx.generics().split_for_impl();
 
+        let inner: syn::Type = parse_quote! { <Self as nnn::NNNewType>::Inner };
+
         let impls = match *self {
-            Self::Into(ref targets) => {
-                targets
-                    .clone()
-                    .unwrap_or(self.default_target(ctx))
-                    .args
-                    .into_iter()
-                    // use `_` as if it were `<inner_type>`
-                    .map(|arg| {
-                        if let syn::GenericArgument::Type(syn::Type::Infer(_)) = arg {
-                            self.default_target(ctx).args[0].clone()
-                        } else{ arg }
-                    })
-                    .map(|target| {
-                        codegen::Implementation::ItemImpl(parse_quote! {
-                            impl #impl_generics ::core::convert::Into<#target> for #type_name #ty_generics #where_clause {
-                                fn into(self) -> #target {
-                                    self.0.into()
-                                }
+            Self::Into(ref targets) => targets
+                .iter()
+                .map(|target| {
+                    let target = or_inner(target, &inner);
+                    codegen::Implementation::ItemImpl(parse_quote! {
+                        impl #impl_generics ::core::convert::Into<#target> for #type_name #ty_generics #where_clause {
+                            fn into(self) -> #target {
+                                self.0.into()
                             }
-                        })
+                        }
                     })
-                    .collect()
-            },
+                })
+                .collect(),
             Self::From(ref targets) => {
+                // `Self` is the target here.
+                let inner: syn::Type = parse_quote! { <#type_name #ty_generics as nnn::NNNewType>::Inner };
                 targets
-                    .clone()
-                    .unwrap_or(self.default_target(ctx))
-                    .args
-                    .into_iter()
-                    // use `_` as if it were `<inner_type>`
-                    .map(|arg| {
-                        if let syn::GenericArgument::Type(syn::Type::Infer(_)) = arg {
-                            self.default_target(ctx).args[0].clone()
-                        } else{ arg }
-                    })
+                    .iter()
                     .map(|target| {
+                        let target = or_inner(target, &inner);
                         codegen::Implementation::ItemImpl(parse_quote! {
                             impl #impl_generics ::core::convert::From<#type_name #ty_generics> for #target #where_clause {
                                 fn from(value: #type_name #ty_generics) -> #target {
@@ -230,81 +162,50 @@ impl codegen::Gen for NNNDerive {
                     })
                     .collect()
             },
-            Self::Borrow(ref targets) => {
-                targets
-                    .clone()
-                    .unwrap_or(self.default_target(ctx))
-                    .args
-                    .into_iter()
-                    // use `_` as if it were `<inner_type>`
-                    .map(|arg| {
-                        if let syn::GenericArgument::Type(syn::Type::Infer(_)) = arg {
-                            self.default_target(ctx).args[0].clone()
-                        } else{ arg }
-                    })
-                    .map(|target| {
-                        codegen::Implementation::ItemImpl(parse_quote! {
-                            impl #impl_generics ::core::borrow::Borrow<#target> for #type_name #ty_generics #where_clause {
-                                fn borrow(&self) -> &#target {
-                                    &self.0
-                                }
+            Self::Borrow(ref targets) => targets
+                .iter()
+                .map(|target| {
+                    let target = or_inner(target, &inner);
+                    codegen::Implementation::ItemImpl(parse_quote! {
+                        impl #impl_generics ::core::borrow::Borrow<#target> for #type_name #ty_generics #where_clause {
+                            fn borrow(&self) -> &#target {
+                                &self.0
                             }
-                        })
+                        }
                     })
-                    .collect()
-            },
+                })
+                .collect(),
             Self::TryFrom(ref targets) => {
-                let inner: syn::Type =
-                    parse_quote! { <Self as nnn::NNNewType>::Inner };
                 let mut variants = BTreeSet::new();
                 let mut impls = Vec::new();
-                for target in targets
-                    .iter()
-                    .flatten()
-                    .map(Some)
-                    .chain(targets.is_none().then_some(None))
-                {
-                    let ty = match target {
-                        Some(&TryFromTarget {
-                            ty: syn::Type::Infer(_),
-                            ..
-                        })
-                        | None => &inner,
-                        Some(target) => &target.ty,
-                    };
-                    let Some(parsed) =
-                        target.and_then(|target| target.parser.as_ref())
-                    else {
-                        impls.push(codegen::Implementation::ItemImpl(parse_quote! {
-                            impl #impl_generics ::core::convert::TryFrom<#ty> for #type_name #ty_generics #where_clause {
-                                type Error = <Self as nnn::NNNewType>::Error;
-                                fn try_from(value: #ty) -> Result<Self, Self::Error> {
-                                    <Self as nnn::NNNewType>::try_new(value.into())
-                                }
+                for target in targets {
+                    let ty = or_inner(&target.ty, &inner);
+                    let prepared = match target.parser {
+                        None => quote! { value.into() },
+                        Some((ref parser, ref variant)) => {
+                            if variants.insert(variant) {
+                                impls.push(codegen::Implementation::ErrorVariant(
+                                    parse_quote! { #variant(String) },
+                                ));
+                                impls.push(codegen::Implementation::ErrorDisplayArm(vec![parse_quote! {
+                                    Self::#variant(ref message) => fmt.write_str(message),
+                                }]));
                             }
-                        }));
-                        continue;
+                            quote! {
+                                #parser(value).map_err(|err| {
+                                    <Self as nnn::NNNewType>::Error::#variant(err.to_string())
+                                })?
+                            }
+                        },
                     };
-                    let (ref parser, ref variant) = *parsed;
                     impls.push(codegen::Implementation::ItemImpl(parse_quote! {
                         impl #impl_generics ::core::convert::TryFrom<#ty> for #type_name #ty_generics #where_clause {
                             type Error = <Self as nnn::NNNewType>::Error;
                             fn try_from(value: #ty) -> Result<Self, Self::Error> {
-                                let inner = #parser(value).map_err(|err| {
-                                    <Self as nnn::NNNewType>::Error::#variant(err.to_string())
-                                })?;
-                                <Self as nnn::NNNewType>::try_new(inner)
+                                <Self as nnn::NNNewType>::try_new(#prepared)
                             }
                         }
                     }));
-                    if variants.insert(variant.clone()) {
-                        impls.push(codegen::Implementation::ErrorVariant(
-                            parse_quote! { #variant(String) },
-                        ));
-                        impls.push(codegen::Implementation::ErrorDisplayArm(vec![parse_quote! {
-                            Self::#variant(ref message) => fmt.write_str(message),
-                        }]));
-                    }
                 }
                 impls
             },
@@ -380,87 +281,73 @@ impl codegen::Gen for NNNDerive {
                     }),
                 ]
             },
-            Self::AsRef(ref targets) => {
-                targets.clone().unwrap_or(self.default_target(ctx))
-                    .args
-                    .into_iter()
-                    // use `_` as if it were `<inner_type>`
-                    .map(|arg| {
-                        if let syn::GenericArgument::Type(syn::Type::Infer(_)) = arg {
-                            self.default_target(ctx).args[0].clone()
-                        } else{ arg }
-                    })
-                    .map(|target| {
-                        codegen::Implementation::ItemImpl(parse_quote! {
-                            impl #impl_generics ::core::convert::AsRef<#target> for #type_name #ty_generics #where_clause {
-                                fn as_ref(&self) -> &#target {
-                                    &self.0
-                                }
+            Self::AsRef(ref targets) => targets
+                .iter()
+                .map(|target| {
+                    let target = or_inner(target, &inner);
+                    codegen::Implementation::ItemImpl(parse_quote! {
+                        impl #impl_generics ::core::convert::AsRef<#target> for #type_name #ty_generics #where_clause {
+                            fn as_ref(&self) -> &#target {
+                                &self.0
                             }
-                        })
+                        }
                     })
-                    .collect()
-            },
-            Self::Deref(ref targets) => {
-                targets
-                    .clone()
-                    .unwrap_or(self.default_target(ctx))
-                    .args
-                    .into_iter()
-                    // use `_` as if it were `<inner_type>`
-                    .map(|arg| {
-                        if let syn::GenericArgument::Type(syn::Type::Infer(_)) = arg {
-                            self.default_target(ctx).args[0].clone()
-                        } else{ arg }
-                    })
-                    .map(|target| {
-                        codegen::Implementation::ItemImpl(parse_quote! {
-                            impl #impl_generics ::core::ops::Deref for #type_name #ty_generics #where_clause {
-                                type Target = #target;
-                                fn deref(&self) -> &Self::Target {
-                                    &self.0
-                                }
+                })
+                .collect(),
+            Self::Deref(ref targets) => targets
+                .iter()
+                .map(|target| {
+                    let target = or_inner(target, &inner);
+                    codegen::Implementation::ItemImpl(parse_quote! {
+                        impl #impl_generics ::core::ops::Deref for #type_name #ty_generics #where_clause {
+                            type Target = #target;
+                            fn deref(&self) -> &Self::Target {
+                                &self.0
                             }
-                        })
+                        }
                     })
-                    .collect()
-            },
+                })
+                .collect(),
         };
 
         impls.into_iter()
     }
 }
 
-fn extract_generics_targets(
-    trait_path: &syn::Path,
-) -> syn::Result<Option<syn::AngleBracketedGenericArguments>> {
-    match trait_path.trait_segment().cloned()?.arguments {
-        // If no arguments were given to the trait, e.g., "Into" instead of "Into<Target>",
-        // we insert the new-type's inner type as the target.
-        syn::PathArguments::None => Ok(None),
-        syn::PathArguments::AngleBracketed(args) if args.args.is_empty() => {
-            Err(syn::Error::new_spanned(
-                args,
-                "Please provide generics arguments, or omit the '<>' for the default derive.",
-            ))
-        },
-        syn::PathArguments::AngleBracketed(args) => Ok(Some(args)),
-        syn::PathArguments::Parenthesized(args) => {
-            Err(syn::Error::new_spanned(
-                args,
-                "Trait isn't allowed to take parenthesized generics arguments.",
-            ))
-        },
+/// The trait's targets, `<A, B>`, or `_` (the inner type) without `<>`.
+/// `syn`'s generic arguments can't hold `TryFrom`'s `&str = parse`.
+fn parse_targets<T: Parse>(input: ParseStream) -> syn::Result<Vec<T>> {
+    if input.peek(syn::token::Paren) {
+        return Err(input.error(
+            "Trait isn't allowed to take parenthesized generics arguments.",
+        ));
     }
+    if !input.peek(syn::Token![<]) {
+        return Ok(vec![parse_quote! { _ }]);
+    }
+    let open = input.parse::<syn::Token![<]>()?;
+    let mut targets = Vec::new();
+    while !input.peek(syn::Token![>]) {
+        targets.push(input.parse::<T>()?);
+        if input.parse::<Option<syn::Token![,]>>()?.is_none() {
+            break;
+        }
+    }
+    let close = input.parse::<syn::Token![>]>()?;
+    if targets.is_empty() {
+        return Err(syn::Error::new_spanned(
+            quote! { #open #close },
+            "Please provide generics arguments, or omit the '<>' for the default derive.",
+        ));
+    }
+    Ok(targets)
 }
 
-fn assert_no_generics_params(trait_path: &syn::Path) -> syn::Result<()> {
-    let args = trait_path.trait_segment().cloned()?.arguments;
-    match args {
-        syn::PathArguments::None => Ok(()),
-        _ => Err(syn::Error::new_spanned(
-            args,
-            "Trait isn't allowed to take generics arguments.",
-        )),
+fn assert_no_targets(input: ParseStream) -> syn::Result<()> {
+    if input.peek(syn::Token![<]) || input.peek(syn::token::Paren) {
+        return Err(
+            input.error("Trait isn't allowed to take generics arguments.")
+        );
     }
+    Ok(())
 }
