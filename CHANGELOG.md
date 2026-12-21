@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [v1.4.0] - 2026-12-21
+
+- **Feat:** `{0}` in a message shows the error's field ([48f5a8ec](https://github.com/vic1707/nnn/commit/48f5a8ec))
+- **Feat:** `TryFrom<T = function>` parses a target with a function before validating it ([bd499432](https://github.com/vic1707/nnn/commit/bd499432))
+- **Feat:** `Deserialize<Source>` deserializes from another type, and sets the schema with `JsonSchema` ([51e16b99](https://github.com/vic1707/nnn/commit/51e16b99))
+- **Refactor:** one target parser for every `nnn_derive` ([7f761f1a](https://github.com/vic1707/nnn/commit/7f761f1a))
+- **Chores:** no unknown-lint warning on the MSRV in tests ([7eb86751](https://github.com/vic1707/nnn/commit/7eb86751))
+
 ## [v1.3.0] - 2026-12-21
 
 - **Chores:** Update deps
